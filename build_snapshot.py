@@ -11,7 +11,19 @@
   }
 }
 """
-import json, re, subprocess, datetime, statistics, os
+import json, re, subprocess, datetime, statistics, os, sys
+
+# 北京时间固定 UTC+8（无夏令时），避免依赖 tzdata；所有对外时间统一北京时间
+BJ = datetime.timezone(datetime.timedelta(hours=8), 'Asia/Shanghai')
+def bj_now():
+    return datetime.datetime.now(BJ)
+def rolling_cutoff(today=None):
+    """滚动近5年起始日（不再固定 2021-08-01，窗口不会越拉越长）"""
+    t = today or bj_now().date()
+    try:
+        return t.replace(year=t.year - 5)
+    except ValueError:  # 2月29日
+        return t.replace(year=t.year - 5, day=28)
 
 ART = os.path.dirname(os.path.abspath(__file__)) + '/'
 
@@ -43,9 +55,10 @@ IDX_CFG = {
 # ---------- 1. 历史日线 ----------
 def _bars_from_nasdaq(sym):
     """纳斯达克官方 chart 接口：dateTime 字段(M/D/YYYY)即美东交易日"""
-    today = datetime.date.today()
+    today = bj_now().date()
     url = ('https://api.nasdaq.com/api/quote/%s/chart?assetclass=index'
-           '&fromdate=2021-08-01&todate=%s' % (sym, today.strftime('%Y-%m-%d')))
+           '&fromdate=%s&todate=%s' % (sym, rolling_cutoff(today).strftime('%Y-%m-%d'),
+                                       today.strftime('%Y-%m-%d')))
     raw = subprocess.run(['curl', '-s', '--max-time', '40', url,
                           '-H', 'User-Agent: Mozilla/5.0',
                           '-H', 'Accept: application/json'],
@@ -92,9 +105,11 @@ def _bars_from_sina(sym):
 
 
 def load_hist(key):
-    """按优先级抓取历史：纳斯达克(若有) -> 新浪 -> 本地静态文件"""
+    """按优先级抓取历史：纳斯达克(若有) -> 新浪 -> 本地静态文件。
+    返回 (bars, source, warnings)；用兜底/数据陈旧时 warnings 非空，页面会明确提示。"""
     cfg = IDX_CFG[key]
-    cutoff = datetime.date(2021, 8, 1)
+    cutoff = rolling_cutoff()
+    warnings = []
     attempts = []
     if cfg['nasdaq_sym']:
         attempts.append(('nasdaq', lambda: _bars_from_nasdaq(cfg['nasdaq_sym'])))
@@ -105,10 +120,12 @@ def load_hist(key):
             bars = [(d, c) for d, c in bars if d >= cutoff]
             if len(bars) > 200:
                 print('  [%s] 使用数据源: %s, bars=%d' % (key, src, len(bars)))
-                return bars
+                return bars, src, warnings
             print('  [%s] %s 数据过少(%d)，尝试下一个源' % (key, src, len(bars)))
+            warnings.append('%s 数据源 %s 返回数据过少，已切换备用源' % (cfg['short'], src))
         except Exception as e:
             print('  [%s] %s 抓取失败: %s' % (key, src, e))
+            warnings.append('%s 数据源 %s 抓取失败，已切换备用源' % (cfg['short'], src))
     # 回退本地静态文件
     fb = cfg.get('fallback')
     if fb and os.path.exists(ART + fb):
@@ -120,8 +137,10 @@ def load_hist(key):
             except Exception:
                 continue
             out.append((datetime.date(y, m, d), float(bar['y'])))
+        out = [(d, c) for d, c in out if d >= cutoff]
         print('  [%s] 回退本地静态文件 %s, bars=%d' % (key, fb, len(out)))
-        return out
+        warnings.append('%s 历史数据已回退本地兜底文件（可能不是最新），评分仅供参考' % cfg['short'])
+        return out, 'local-fallback', warnings
     raise RuntimeError('no data source for ' + key)
 
 
@@ -239,7 +258,7 @@ def build_index(key, prev_snap):
     cfg = IDX_CFG[key]
     print('\n===== 构建 %s (%s) =====' % (key, cfg['name']))
 
-    bars = load_hist(key)
+    bars, hist_src, warnings = load_hist(key)
     days_dt, closes = clean_bars(bars)
     days = [(d - datetime.date(1970, 1, 1)).days for d in days_dt]
     print('  bars after clean:', len(days), 'range:', days_dt[0], '->', days_dt[-1])
@@ -257,6 +276,7 @@ def build_index(key, prev_snap):
             closes.append(round(tx['p'], 2))
     except Exception as e:
         print('  tencent quote failed:', e)
+        warnings.append('%s 实时行情获取失败，显示的是上次快照价格' % cfg['short'])
         prev_idx = (prev_snap.get('idx') or {}).get(key) or {}
         if prev_idx.get('days'):
             days[-1] = prev_idx['days'][-1]
@@ -267,7 +287,18 @@ def build_index(key, prev_snap):
             tx = {'p': closes[-1], 'pc': closes[-1], 'o': closes[-1], 'vol': '0',
                   'timeET': '', 'ch': 0, 'chp': 0, 'h': closes[-1], 'l': closes[-1],
                   'wk52h': None, 'wk52l': None}
-    print('  last bar:', datetime.date.fromordinal(datetime.date(1970,1,1).toordinal()+days[-1]), closes[-1])
+    last_date = datetime.date.fromordinal(datetime.date(1970,1,1).toordinal()+days[-1])
+    print('  last bar:', last_date, closes[-1])
+    # 新鲜度校验：最新交易日距今超过5个自然日（覆盖周末+长假）视为过期，明确提示
+    age_days = (bj_now().date() - last_date).days
+    stale = age_days > 5
+    if stale:
+        warnings.append('%s 数据可能已过期：最新交易日 %s（距今 %d 天）' % (cfg['short'], last_date, age_days))
+    # 异常跳变校验（指数单日 >20% 几乎不可能是真实行情）
+    for i in range(1, len(closes)):
+        if closes[i-1] > 0 and abs(closes[i]/closes[i-1] - 1) > 0.20:
+            warnings.append('%s 历史数据存在异常跳变，请核对数据源' % cfg['short'])
+            break
 
     ind = calc_indicators(days, closes, cfg['ddScale'])
     print('  评分: %.1f (s1=%.1f s2=%.1f s3=%.1f s4=%.1f s5=%.1f) 当前回撤 %.2f%% / 满分阈值 %.2f%%'
@@ -277,6 +308,8 @@ def build_index(key, prev_snap):
     return {
         'days': days, 'closes': closes, 'quote': tx, 'ind': ind,
         'ddScale': cfg['ddScale'], 'name': cfg['name'], 'short': cfg['short'],
+        'meta': {'source': hist_src, 'lastDate': str(last_date),
+                 'stale': stale, 'warnings': warnings},
     }
 
 
@@ -308,13 +341,18 @@ def build_news(prev_snap):
             for it in json.loads(s)['result']['data']:
                 title = it.get('title') or it.get('intro') or ''
                 url = it.get('url') or ''
-                tm = datetime.datetime.fromtimestamp(int(it.get('ctime', 0))).strftime('%m-%d %H:%M')
+                tm = datetime.datetime.fromtimestamp(int(it.get('ctime', 0)), BJ).strftime('%m-%d %H:%M')  # ctime 是 UTC 时间戳，必须按北京时间格式化
                 src = it.get('media_name') or '新浪财经'
                 if title and url:
                     sina.append({'t': title, 'tm': tm, 'src': src, 'u': url})
         except Exception as e:
             print('sina news parse err', e)
         sina = sina[:20]
+        prev_news = prev_snap.get('news') or {}
+        if not jin10 and prev_news.get('jin10'):
+            jin10 = prev_news['jin10']; print('jin10 empty, reuse prev')
+        if not sina and prev_news.get('sina'):
+            sina = prev_news['sina']; print('sina empty, reuse prev')
         print('news: jin10', len(jin10), 'sina', len(sina))
         return {'jin10': jin10, 'sina': sina}
     except Exception as e:
@@ -338,15 +376,26 @@ def main():
             print('  !! %s 构建失败: %s' % (key, e))
             prev_idx = (prev_snap.get('idx') or {}).get(key)
             if prev_idx:
+                meta = dict(prev_idx.get('meta') or {})
+                meta['stale'] = True
+                meta['warnings'] = list(meta.get('warnings') or []) + [
+                    '%s 本次构建失败，正在沿用上次快照数据' % IDX_CFG[key]['short']]
+                prev_idx = dict(prev_idx); prev_idx['meta'] = meta
                 idx[key] = prev_idx
                 print('  %s 沿用上次快照数据' % key)
+    missing = [k for k in IDX_CFG if k not in idx]
+    if missing:
+        # 没有任何可用数据时必须让任务失败，而不是悄悄部署残缺页面
+        print('!! 以下指数无任何可用数据，构建失败:', missing)
+        sys.exit(1)
 
     news = build_news(prev_snap)
 
-    now = datetime.datetime.now()
+    now = bj_now()
     snap = {
         'v': 2,
-        'builtAt': now.strftime('%Y-%m-%d %H:%M'),
+        'builtAt': now.strftime('%Y-%m-%d %H:%M'),  # 北京时间
+        'builtAtTz': 'Asia/Shanghai',
         'news': news,
         'idx': idx,
     }

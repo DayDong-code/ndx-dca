@@ -3,6 +3,10 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<!-- CSP：收紧脚本/连接来源，保护本机保存的 Gist Token 不被外部内容窃取。
+     内联脚本/样式为单文件架构所需；第三方脚本仅保留新浪新闻 JSONP 一个域名
+     （该接口无 CORS，金十已改 fetch）。 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://feed.mix.sina.com.cn; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://api.github.com https://qt.gtimg.cn https://www.jin10.com https://feed.mix.sina.com.cn; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'">
 <!-- 性能优化：去掉 HTML 层的 no-cache/Pragma/Expires 三重 meta。
      浏览器对 <meta http-equiv> 的缓存指令支持本就不一致，且会与 Service Worker
      的 stale-while-revalidate 策略打架，导致每次进入都强制走网络。
@@ -252,8 +256,11 @@ canvas{width:100%;display:block;border-radius:10px}
 .chartTip b{font-size:13px}
 .maLegend{display:flex;gap:14px;font-size:10.5px;color:var(--txt3);margin-top:8px;justify-content:center}
 .maLegend s{text-decoration:none;display:inline-flex;align-items:center;gap:4px}
-.maLegend s::before{content:"";width:10px;height:3px;border-radius:2px;background:var(--brand)}
-.maLegend s.ma::before{background:#e879f9}
+.maLegend s::before{content:"";width:10px;height:3px;border-radius:2px;background:var(--lgClose,#f190ab)}
+.maLegend s.ma::before{background:var(--lgMa,#0ea5e9)}
+.dataWarn{display:none;margin-top:12px;padding:10px 12px;border-radius:12px;background:rgba(245,158,11,.16);border:1px solid rgba(245,158,11,.55);color:#7c4a03;font-size:12px;line-height:1.6}
+.dataWarn.show{display:block}
+.calCell.live{outline:2px dashed #f59e0b;outline-offset:-2px}
 /* ===== 资讯 ===== */
 .newsTabs{display:flex;gap:8px;margin-bottom:6px}
 .newsTabs span{font-size:12px;color:var(--txt2);padding:6px 14px;border-radius:16px;background:var(--card2)}
@@ -363,6 +370,7 @@ footer .src a{color:var(--txt2);margin:0 3px}
       <button data-i="spx"><i class="dotIdx" style="background:#F08A24"></i>标普500<span class="pct" id="idxPctSpx"></span></button>
       <button data-i="ndx"><i class="dotIdx" style="background:#2C8AFF"></i>纳指100<span class="pct" id="idxPctNdx"></span></button>
     </div>
+    <div class="dataWarn" id="dataWarn" role="alert"></div>
     <section id="secOverview" class="card ovCard">
       <h3>📊 双指数对比<span class="sub">点一行切换</span></h3>
       <div id="ovList"></div>
@@ -403,7 +411,7 @@ footer .src a{color:var(--txt2);margin:0 3px}
     </section>
 
     <section id="secCal" class="card">
-      <h3>📅 <span id="calIdxName">纳指100</span>日历<span class="sub">每日真实收盘点数</span>
+      <h3>📅 <span id="calIdxName">纳指100</span>日历<span class="sub" id="calSub">每日真实收盘点数</span>
         <span class="right calNav">
           <button class="calArrow" id="calPrev" aria-label="上个月">‹</button>
           <b id="calTitle">--</b>
@@ -492,7 +500,7 @@ footer .src a{color:var(--txt2);margin:0 3px}
         <div class="it"><span>年化收益</span><b id="stAnn">--</b></div>
         <div class="it"><span>距高点回撤</span><b id="stDd">--</b></div>
       </div>
-      <div class="cnote" style="margin-top:12px">历史数据为两大指数的真实日线收盘价（纳指100 来自纳斯达克官方、标普500 来自新浪美股，2021年9月至今），每天自动更新。分位、回撤等指标用于衡量"当前价格在历史上的相对贵贱"，不预测未来走势。</div>
+      <div class="cnote" style="margin-top:12px">历史数据为两大指数的真实日线收盘价（纳指100 来自纳斯达克官方、标普500 来自新浪美股，近5年滚动窗口），每天自动更新。分位、回撤等指标用于衡量"当前价格在历史上的相对贵贱"，不预测未来走势。</div>
     </section>
     <section id="secCalc" class="card">
       <h3>🧮 复利计算器<span class="sub">年化按研判建议</span></h3>
@@ -597,7 +605,7 @@ footer .src a{color:var(--txt2);margin:0 3px}
   <div class="modal" id="cloudModal">
     <h4><span>☁ 云同步（GitHub Gist 备份）</span><span class="x" id="cloudClose">✕</span></h4>
     <div class="fTip" style="line-height:1.6">账本自动备份到你的 <b>GitHub 私有 Gist</b>，换设备 / 清缓存 / 被系统清理后打开即恢复。<br>
-    首次需粘贴一个 <b>只勾 gist 权限</b> 的 Token（<a href="https://github.com/settings/tokens" target="_blank" rel="noopener" style="color:var(--brand)">点此生成</a>，勾 Gist 即可）。Token 只存本机，仅用于同步你的账本。</div>
+    首次需粘贴一个 <b>只勾 gist 权限</b> 的 Token（<a href="https://github.com/settings/tokens" target="_blank" rel="noopener" style="color:var(--brand)">点此生成</a>，只勾 Gist，<b>不要勾 repo 等其它权限</b>）。Token 只存本机浏览器，仅用于同步你的账本；请勿在公共/共享设备上连接。</div>
     <div class="fi"><label>GitHub Token</label><input id="cloudToken" type="password" placeholder="ghp_... 或 github_pat_..." autocomplete="off"></div>
     <div id="cloudStatBig" style="font-size:12px;color:#7b8aa0;margin:2px 0 8px">状态：未连接</div>
     <button class="ok" id="cloudConnect">连接并同步</button>
@@ -649,6 +657,10 @@ if(!SNAP.idx){ SNAP.idx={ndx:{days:SNAP.days||[],closes:SNAP.closes||[],quote:SN
 const $=id=>document.getElementById(id);
 const fmt=(n,d=2)=>Number(n).toLocaleString('zh-CN',{minimumFractionDigits:d,maximumFractionDigits:d});
 const fmt0=n=>Math.round(n).toLocaleString('zh-CN');
+/* 外部内容（新闻标题/链接、账本备注等）拼进 innerHTML 前必须转义，
+   防止被污染的数据注入脚本窃取本机 Gist Token */
+const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const safeUrl=u=>{try{const x=new URL(String(u||''),location.href);return (x.protocol==='https:'||x.protocol==='http:')?x.href:'#';}catch(e){return '#';}};
 function dOf(day){return new Date(day*864e5)}
 const MON=['1月','2月','3月','4月','5月','6月','7月','8月','9月','10月','11月','12月'];
 /* 美东交易日历：用于稳健计算"本月已过交易日"，避免快照滞后时少算 */
@@ -685,10 +697,15 @@ function etToBJ(et){
   return `北京时间 ${String(dt.getUTCMonth()+1).padStart(2,'0')}-${String(dt.getUTCDate()).padStart(2,'0')} ${String(Math.floor(tm/60)).padStart(2,'0')}:${String(tm%60).padStart(2,'0')}`;
 }
 function relTime(tm){
-  const now=new Date();let s=tm.replace(/-/g,'/');
-  if(/^\d{2}\/\d{2}/.test(s))s=now.getFullYear()+'/'+s;
-  const d=new Date(s);const diff=(now-d)/6e4;
+  /* 新闻时间统一为北京时间字符串，按 UTC+8 解析，避免设备时区不同导致"X小时前"错位 */
+  const now=new Date();
+  const m=String(tm||'').match(/^(?:(\d{4})-)?(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
+  if(!m)return tm;
+  const y=m[1]?+m[1]:now.getFullYear();
+  const d=new Date(Date.UTC(y,+m[2]-1,+m[3],+m[4],+m[5])-8*3600e3);
+  const diff=(now-d)/6e4;
   if(isNaN(diff))return tm;
+  if(diff<-5)return '刚刚';
   if(diff<1)return '刚刚';if(diff<60)return Math.floor(diff)+'分钟前';
   if(diff<1440)return Math.floor(diff/60)+'小时前';
   if(diff<43200)return Math.floor(diff/1440)+'天前';
@@ -827,13 +844,13 @@ function renderScore(){
   $('jAdvice').textContent=g.advice;
   $('jDate').textContent=dstr;
   const cheapTxt=r.pct>0.8?`比过去5年里${Math.round(r.pct*100)}%的时间都贵`:r.pct<0.2?`比过去5年里${Math.round((1-r.pct)*100)}%的时间都便宜`:`处于过去5年的中间位置（${Math.round(r.pct*100)}%分位）`;
-  const devTxt=r.dev>=0?`高出${r.dev.toFixed(1)}%`:`低${Math.abs(r.dev).toFixed(1)}%`;
+  const devTxt=r.dev>=0?`高出${(r.dev*100).toFixed(1)}%`:`低${Math.abs(r.dev*100).toFixed(1)}%`;
   const ddTxt=r.dd>-0.05?'距离高点只回落了不到5%，回调很浅':r.dd>-0.15?`距离高点回落了${Math.abs(r.dd*100).toFixed(1)}%`:`已经从高点回调了${Math.abs(r.dd*100).toFixed(1)}%，回调较深`;
   $('jPlain').innerHTML=`<b>大白话：</b>现在${IX().short}在 <b>${fmt(r.cur)}</b> 点，${cheapTxt}；现价比200日均线（近一年的平均成本价 ${fmt0(r.m200)}）${devTxt}；${ddTxt}。综合下来今天得分 <b style="color:${g.c}">${Math.round(r.total)}分</b>（${g.label}）。${g.advice}`;
   const rows=[
     {n:'价格分位',w:'权重30%',v:r.s1,pct:r.s1,exp:`当前点数位于近5年收盘价的${Math.round(r.pct*100)}%分位 —— ${r.pct>0.85?'历史高位，明显偏贵':r.pct>0.6?'偏高':r.pct>0.4?'中等水平':r.pct>0.15?'偏低，相对便宜':'历史低位，非常便宜'}`},
     {n:'日/周/月RSI',w:'权重20%',v:r.s2,pct:r.s2,exp:`日线RSI ${r.rD.toFixed(0)}、周线 ${r.rW.toFixed(0)}、月线 ${r.rM.toFixed(0)} —— ${r.avgR<35?'多周期超卖，跌得比较充分':r.avgR<55?'情绪中性，没有超买超卖':r.avgR<65?'偏强，短期没有回调迹象':'偏热，涨多了需要警惕'}`},
-    {n:'均线偏离',w:'权重20%',v:r.s3,pct:r.s3,exp:`现价比200日均线（近一年平均成本）${r.dev>=0?`高${r.dev.toFixed(1)}%`:`低${Math.abs(r.dev).toFixed(1)}%`} —— ${r.dev>0.15?'买入价比过去一年平均贵不少':r.dev>0.03?'略高于平均成本':r.dev>-0.03?'基本贴近平均成本':'低于平均成本，回调给了更好价格'}`},
+    {n:'均线偏离',w:'权重20%',v:r.s3,pct:r.s3,exp:`现价比200日均线（近一年平均成本）${r.dev>=0?`高${(r.dev*100).toFixed(1)}%`:`低${Math.abs(r.dev*100).toFixed(1)}%`} —— ${r.dev>0.15?'买入价比过去一年平均贵不少':r.dev>0.03?'略高于平均成本':r.dev>-0.03?'基本贴近平均成本':'低于平均成本，回调给了更好价格'}`},
     {n:'阶段回撤',w:'权重20%',v:r.s4,pct:r.s4,exp:`距5年最高点 ${fmt0(r.peak)} 回落了${Math.abs(r.dd*100).toFixed(1)}% —— ${Math.abs(r.dd)<0.08?'几乎没怎么回调':Math.abs(r.dd)<0.2?'有一定回调':'回调幅度较大，机会与风险并存'}`},
     {n:'本月价格位置',w:'权重10%',v:r.s5,pct:r.s5,exp:`本月价格区间 ${fmt0(r.mLo)} ~ ${fmt0(r.mHi)}，当前位于${Math.round(r.pos*100)}%位置 —— ${r.pos>0.8?'在月内高位（本月偏贵）':r.pos>0.5?'月内偏高':r.pos>0.2?'月内偏低':'在月内低位（本月相对便宜）'}`},
   ];
@@ -858,7 +875,7 @@ function renderScore(){
   $('stDd').textContent='-'+Math.abs(r.dd*100).toFixed(1)+'%';
   $('statRange').textContent=`${d0.getUTCFullYear()}/${d0.getUTCMonth()+1} 至今`;
   /* —— 联动复利计算器：把研判结论映射成建议年化（均值回归：便宜→更高预期，贵→更低预期） —— */
-  const _cs=SNAPIDX().closes||[]; const ann5=(Math.pow(_cs[_cs.length-1]/_cs[0],1/5)-1)*100;
+  const _cs=SNAPIDX().closes||[]; const _ds=SNAPIDX().days||[]; const _yrs=_ds.length>1?(_ds[_ds.length-1]-_ds[0])/365.25:5; const ann5=(Math.pow(_cs[_cs.length-1]/_cs[0],1/_yrs)-1)*100;
   const SPREAD=7;
   let adv=ann5+(0.5-r.pct)*2*SPREAD;
   adv=Math.max(6,Math.min(25,Math.round(adv*2)/2));
@@ -1201,7 +1218,7 @@ function renderLedger(){
   let chips='<div class="etfChip'+(isAll?' on':'')+'">全部</div>';
   chips += L.etfList.map(e=>{
     const c=(e.code||e.name), u=e.unreal>=0;
-    return `<div class="etfChip${curEtf===c?' on':''}" data-code="${c}">${e.name.replace(/.*ETF/,'')}<span class="badge ${u?'up':'dn'}">${u?'+':''}${e.pct.toFixed(1)}%</span></div>`;
+    return `<div class="etfChip${curEtf===c?' on':''}" data-code="${esc(c)}">${esc(String(e.name||'').replace(/.*ETF/,''))}<span class="badge ${u?'up':'dn'}">${u?'+':''}${e.pct.toFixed(1)}%</span></div>`;
   }).join('');
   $('etfSwitch').innerHTML=chips;
   $('etfSwitch').querySelectorAll('.etfChip').forEach(ch=>{
@@ -1269,8 +1286,8 @@ function renderLedger(){
       `<div class="lgEh"><span class="nm">ETF</span><span class="sh" title="剩余持股数量">股数</span><span class="pp" title="该ETF浮动收益率 = (市值−剩余成本)/剩余成本，含佣金、未年化">浮动收益率</span><span class="pa" title="该ETF浮动收益金额 = 市值 − 剩余成本，含佣金">浮动盈利</span><span class="vv" title="当前市值 = 股数 × 当前价">市值</span></div>`+
       L.etfList.map(e=>{
         const u=e.unreal>=0, c=(e.code||e.name);
-        return `<div class="lgE etfE" data-code="${c}">
-          <span class="nm" title="${e.name} ${e.code}">${e.code||e.name}</span>
+        return `<div class="lgE etfE" data-code="${esc(c)}">
+          <span class="nm" title="${esc(e.name)} ${esc(e.code)}">${esc(e.code||e.name)}</span>
           <span class="sh">${fmt0(e.share)}股</span>
           <span class="pp ${u?'up':'dn'}">${u?'+':''}${e.pct.toFixed(1)}%</span>
           <span class="pa ${u?'up':'dn'}">${u?'+':'-'}$${fmt0(Math.abs(e.unreal))}</span>
@@ -1300,9 +1317,9 @@ function renderLedger(){
     if(!r.isSell){
       return `<div class="lrow" data-i="${r.ri}">
     <div class="lhd">
-      <div class="ltd"><b>${r.d.slice(5)}</b><span>${r.d.slice(0,4)}</span></div>
-      <div class="mid"><div class="n">${r.name}${r.note?` <em style="font-style:normal;font-size:10px;color:var(--txt3)">· ${r.note}</em>`:''}</div>
-        <div class="c">${r.code||'自定义'} · 成交价 $${fmt(r.price,2)}</div></div>
+      <div class="ltd"><b>${esc(String(r.d).slice(5))}</b><span>${esc(String(r.d).slice(0,4))}</span></div>
+      <div class="mid"><div class="n">${esc(r.name)}${r.note?` <em style="font-style:normal;font-size:10px;color:var(--txt3)">· ${esc(r.note)}</em>`:''}</div>
+        <div class="c">${esc(r.code||'自定义')} · 成交价 $${fmt(r.price,2)}</div></div>
       <div class="amt"><b class="${ru?'up':'dn'}">$${fmt0(r.mv)}</b>
         <span class="${ru?'up':'dn'}">${ru?'+':''}$${fmt0(r.pnl)} · 本 $${fmt0(r.cost)}</span></div>
       <div class="del" data-i="${r.ri}">✕</div>
@@ -1318,9 +1335,9 @@ function renderLedger(){
     const retPct=(r.amt-r.fee)>0?r.realized/(r.amt-r.fee)*100:0;
     return `<div class="lrow sell" data-i="${r.ri}">
     <div class="lhd">
-      <div class="ltd"><b>${r.d.slice(5)}</b><span>${r.d.slice(0,4)}</span></div>
-      <div class="mid"><div class="n">${r.name}<span class="tagS">卖</span>${r.note?` <em style="font-style:normal;font-size:10px;color:var(--txt3)">· ${r.note}</em>`:''}</div>
-        <div class="c">${r.code||'自定义'} · 卖出价 $${fmt(r.price,2)}</div></div>
+      <div class="ltd"><b>${esc(String(r.d).slice(5))}</b><span>${esc(String(r.d).slice(0,4))}</span></div>
+      <div class="mid"><div class="n">${esc(r.name)}<span class="tagS">卖</span>${r.note?` <em style="font-style:normal;font-size:10px;color:var(--txt3)">· ${esc(r.note)}</em>`:''}</div>
+        <div class="c">${esc(r.code||'自定义')} · 卖出价 $${fmt(r.price,2)}</div></div>
       <div class="amt"><b class="${ru?'up':'dn'}">${ru?'+':'-'}$${fmt0(Math.abs(r.realized))}</b>
         <span class="${ru?'up':'dn'}">已实现 · 到手 $${fmt0(got)}</span></div>
       <div class="del" data-i="${r.ri}">✕</div>
@@ -1558,6 +1575,9 @@ function drawChart(hi){if(hi===undefined)hi=curHi;
       ctx.fillText(label,X(i),H-9);}
   }
   const upTrend=cs[cs.length-1]>=cs[0],mainC=upTrend?'#f190ab':'#22c55e';
+  /* 图例颜色与实际曲线保持一致（收盘价随涨跌变色，均线为天蓝） */
+  document.documentElement.style.setProperty('--lgClose',mainC);
+  document.documentElement.style.setProperty('--lgMa','#0ea5e9');
   const grad=ctx.createLinearGradient(0,padT,0,padT+h);
   grad.addColorStop(0,upTrend?'rgba(239,68,68,.22)':'rgba(34,197,94,.22)');grad.addColorStop(1,'rgba(0,0,0,0)');
   ctx.beginPath();ctx.moveTo(X(0),Y(cs[0]));
@@ -1637,27 +1657,30 @@ document.getElementById('newsTabs').addEventListener('click',e=>{
 function renderNews(){
   const list=newsData[newsSrc]||[];
   $('newsList').innerHTML=list.length?list.map(n=>`
-    <a class="nrow" href="${n.u}" target="_blank" rel="noopener">
-      <div class="t">${n.t}</div>
-      <div class="m"><span class="src">${n.src}</span><span>${relTime(n.tm)}</span><span class="arr">原文 ↗</span></div>
+    <a class="nrow" href="${esc(safeUrl(n.u))}" target="_blank" rel="noopener noreferrer">
+      <div class="t">${esc(n.t)}</div>
+      <div class="m"><span class="src">${esc(n.src)}</span><span>${esc(relTime(n.tm))}</span><span class="arr">原文 ↗</span></div>
     </a>`).join(''):'<div class="newsEmpty">暂无数据，稍后再试</div>';
 }
-function updNewsTs(){$('newsUpd').textContent='更新于 '+relTime(new Date().toISOString().slice(0,16).replace('T',' '))}
-function loadJin10(){
-  const s=document.createElement('script');
-  s.src='https://www.jin10.com/flash_newest.js?t='+Date.now();
-  s.onload=()=>{try{
-    const arr=window.newest;if(!Array.isArray(arr))return;
+function updNewsTs(){$('newsUpd').textContent='更新于 '+new Date().toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false,hour:'2-digit',minute:'2-digit'})+'（北京时间）'}
+async function loadJin10(){
+  /* 金十接口带 CORS（access-control-allow-origin:*），改用 fetch 拉文本解析，
+     不再以 <script> 形式执行第三方代码，降低 Token 被窃风险 */
+  try{
+    const r=await fetch('https://www.jin10.com/flash_newest.js?t='+Date.now(),{cache:'no-store'});
+    if(!r.ok)return;
+    const txt=await r.text();
+    const m=txt.match(/var newest = (\[.*\])\s*;?\s*$/s);
+    if(!m)return;
+    const arr=JSON.parse(m[1]);if(!Array.isArray(arr))return;
     const out=[];
     for(const it of arr){const d=it.data||{};const content=(d.content||'').trim();const tm=(it.time||'').slice(0,16);
       const mt=content.match(/^【(.+?)】/);const title=mt?mt[1]:(d.title||content.slice(0,36));
       const body=content.replace(/^【.*?】(金十数据\S*讯，?)?/,'').slice(0,80);
-      if(title&&tm)out.push({t:title,c:body,tm,id:it.id||'',u:it.id?'https://www.jin10.com/flash/'+it.id+'.html':'https://www.jin10.com',src:'金十数据'});
+      if(title&&tm)out.push({t:title,c:body,tm,id:it.id||'',u:it.id?'https://www.jin10.com/flash/'+encodeURIComponent(it.id)+'.html':'https://www.jin10.com',src:'金十数据'});
     }
     if(out.length){newsData.jin10=out.slice(0,30);renderNews();updNewsTs()}
-  }catch(e){}};
-  s.onerror=()=>{};
-  document.head.appendChild(s);setTimeout(()=>s.remove(),8e3);
+  }catch(e){}
 }
 window.sinaNewsCB=function(res){
   try{
@@ -1703,7 +1726,7 @@ function renderCalc(){
       <div class="sub"><i>本金 <b style="color:var(--txt2)">$${fmt0(cost)}</b></i><i>收益 <b>$${fmt0(profit)}</b></i>${mult?`<i>本金翻 <b>${mult.toFixed(1)}</b> 倍</i>`:''}</div>
       <div class="cvbar"><i style="width:${pc}%;background:rgba(79,124,255,.65)"></i><i style="width:${100-pc}%;background:linear-gradient(90deg,#22c55e,#84cc16)"></i></div>
     </div>`}).join('');
-  const _cr=SNAPIDX().closes||[]; const ann5real=((Math.pow(_cr[_cr.length-1]/_cr[0],1/5)-1)*100).toFixed(1);
+  const _cr=SNAPIDX().closes||[]; const _dr=SNAPIDX().days||[]; const _yr=_dr.length>1?(_dr[_dr.length-1]-_dr[0])/365.25:5; const ann5real=((Math.pow(_cr[_cr.length-1]/_cr[0],1/_yr)-1)*100).toFixed(1);
   const judgeLine=JUDGE.adv>0?`当前按研判建议年化 <b>${JUDGE.adv.toFixed(1)}%</b>（评分${JUDGE.total} · 5年分位${Math.round(JUDGE.pct*100)}%）计算，可拖动上/下调。`:'';
   $('cNote').innerHTML=`每月投 <b>$${fmt0(A)}</b>${P0?`、已有本金 $${fmt0(P0)}`:''}，按年化 <b>${r}%</b> 复利滚动：10年约 <b>$${fmt0(fv(P0,A,r,10))}</b>，15年约 <b>$${fmt0(fv(P0,A,r,15))}</b>，20年约 <b>$${fmt0(fv(P0,A,r,20))}</b>。本金是蓝色的部分，绿色是复利帮你赚的。<span class="dot5"></span>${IX().short}过去5年实际年化约 <b>${ann5real}%</b>，但未来未必，收益率越高波动越大，谨慎乐观。<span class="dot5"></span>${judgeLine}`;
 }
@@ -1964,7 +1987,7 @@ function switchIndex(k){
   calY=null;calM=null;       /* 日历回到当前月 */
   curHi=12;                  /* 走势图区间重置 */
   renderIdxSwitch();renderOverview();
-  renderQuote();renderScore();renderLedger();renderCal();renderCalc();
+  renderQuote();renderScore();renderLedger();renderCal();renderCalc();renderDataWarn();
   if(curTab==='home')requestAnimationFrame(drawChart);
   if(curTab==='judge')requestAnimationFrame(animateBars);
   /* 文案同步 */
@@ -2043,6 +2066,11 @@ function renderCal(){
   const dim=new Date(Date.UTC(calY,calM,0)).getUTCDate();
   for(let i=0;i<startWd;i++){const e=document.createElement('div');e.className='calCell empty';g.appendChild(e);}
   const todayEpoch=Math.floor(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())/864e5);
+  /* 盘中/盘前时最后一天是实时价而非收盘价：副标题与格子都要标明 */
+  const _st=marketState();
+  const _intraday=(_st.cls==='open'||_st.cls==='pre')&&days.length>0;
+  const _sub=$('calSub');
+  if(_sub)_sub.textContent=_intraday?'今日为盘中实时价，非收盘':'每日真实收盘点数';
   for(let d=1;d<=dim;d++){
     const epoch=Math.floor(Date.UTC(calY,calM-1,d)/864e5);
     const cell=document.createElement('div'); cell.className='calCell';
@@ -2058,8 +2086,33 @@ function renderCal(){
       const v=document.createElement('span'); v.className='calV'; v.textContent=Math.round(c).toLocaleString('en-US'); cell.appendChild(v);
     }
     if(epoch===todayEpoch)cell.classList.add('today');
+    if(_intraday&&epoch===days[days.length-1]){cell.classList.add('live');cell.title='盘中实时价，非收盘价';}
     g.appendChild(cell);
   }
+}
+/* ================= 数据新鲜度提示 =================
+   快照构建时写入的 meta.warnings（兜底/过期）+ 客户端再按最新交易日复核一次，
+   数据过期时明确提示，而不是悄悄拿旧数据算评分 */
+function renderDataWarn(){
+  const box=$('dataWarn');if(!box)return;
+  const msgs=[];
+  const meta=(SNAPIDX().meta)||{};
+  (meta.warnings||[]).forEach(w=>{if(w&&msgs.indexOf(w)<0)msgs.push(w);});
+  if(days&&days.length){
+    const lastD=dOf(days[days.length-1]);
+    const bjToday=new Date(Date.now()+8*3600e3);
+    const age=Math.floor((Date.UTC(bjToday.getUTCFullYear(),bjToday.getUTCMonth(),bjToday.getUTCDate())-days[days.length-1]*864e5)/864e5);
+    if(age>5&&!meta.stale)msgs.push(IX().short+' 数据可能已过期：最新交易日 '+lastD.getUTCFullYear()+'-'+String(lastD.getUTCMonth()+1).padStart(2,'0')+'-'+String(lastD.getUTCDate()).padStart(2,'0')+'（距今 '+age+' 天）');
+  }
+  if(SNAP.builtAt){
+    const m=String(SNAP.builtAt).match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/);
+    if(m){
+      const builtMs=Date.UTC(+m[1],+m[2]-1,+m[3],+m[4],+m[5])-8*3600e3;
+      if(Date.now()-builtMs>48*3600e3)msgs.push('内置数据快照已超过48小时未更新（'+SNAP.builtAt+' 北京时间），评分可能滞后');
+    }
+  }
+  box.textContent=msgs.length?('⚠ '+msgs.join('；')):'';
+  box.classList.toggle('show',msgs.length>0);
 }
 /* ================= 启动 ================= */
 function boot(){
@@ -2068,7 +2121,7 @@ function boot(){
   rebuildEtfOptions();
   renderIdxSwitch();renderOverview();
   $('idxSwitch').addEventListener('click',e=>{const b=e.target.closest('button');if(b)switchIndex(b.dataset.i)});
-  renderQuote();renderScore();renderLedger();renderCalc();renderCal();drawChart();
+  renderQuote();renderScore();renderLedger();renderCalc();renderCal();drawChart();renderDataWarn();
   /* 资讯页懒加载：若首屏即停在资讯页才立即拉取，否则等切页时再加载 */
   if(curTab==='news'){loadNewsSeed();}else{renderNews();}
   updNewsTs();
