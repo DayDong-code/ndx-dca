@@ -2,8 +2,8 @@ name: 每日刷新纳指数据
 
 on:
   schedule:
-    # GitHub 的 schedule 触发不保证准时（实测延迟可达 9 小时），所以多设几个时间点"互相兜底"：
-    # 只要有一个准点跑起来就能补上当天数据；重复运行是幂等的（同一天重复拉取只会得到相同收盘价）。
+    # GitHub 的 schedule 触发不保证准时（实测延迟可达数小时），所以多设几个时间点"互相兜底"：
+    # 只要有一个准点跑起来就能补上当天数据；重复运行是幂等的。
     #
     # UTC 22:30 / 23:30 = 北京 06:30 / 07:30（美股收盘后，夏令时）
     - cron: '30 22 * * 1-5'
@@ -15,56 +15,75 @@ on:
     - cron: '30 10 * * 2-6'
   workflow_dispatch:   # 允许在 Actions 页面手动触发
 
+# 最小权限：只给写仓库内容的权限（用 Actions 自带 GITHUB_TOKEN，不再依赖个人 PAT）。
+# GITHUB_TOKEN 的 push 不会触发新的 workflow，且本 workflow 只有定时/手动触发，无死循环风险。
+permissions:
+  contents: write
+
+# 并发锁：多个定时任务排队执行、不互相覆盖（不取消正在跑的那个）
+concurrency:
+  group: ndx-dca-daily-refresh
+  cancel-in-progress: false
+
 jobs:
   refresh:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        # 默认 persist-credentials=true：后续 git push 使用 GITHUB_TOKEN
 
       - name: 设置 Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
-      - name: 安装依赖
-        run: pip install pillow numpy
-
-      - name: 刷新数据 + 组装 + 部署
-        env:
-          GH_PAT: ${{ secrets.GH_PAT }}
-          GH_API_IP: ""   # 留空 -> 走 api.github.com 域名解析（沙箱才用硬编码 IP）
+      - name: 刷新数据 + 组装
+        # snap.json 已提交在仓库里：build_snapshot.py 读它作为"上次快照"兜底，
+        # 数据源失败时沿用旧数据并在页面上明确提示，而不是悄悄用旧数据。
+        # assemble.py 图标已存在时跳过重绘，无需安装 pillow/numpy。
         run: |
+          set -euo pipefail
           python build_snapshot.py
           python assemble.py
-          python gh_deploy2.py
+          python -m py_compile build_snapshot.py assemble.py gh_deploy2.py
+          python -c "import json; json.load(open('snap.json')); json.load(open('news.json')); json.load(open('manifest.json')); print('JSON 校验通过')"
+          grep -q 'const SNAP = ' index.html
+          grep -q 'x-app-ver' index.html
+          test -s index.html && test -s sw.js && test -s news.json
 
-      - name: 校验线上版本（失败则重试 Pages 构建）
-        env:
-          GH_PAT: ${{ secrets.GH_PAT }}
+      - name: 单次提交并推送（代替逐文件 API 上传的十几个提交）
         run: |
-          EXPECT=$(date -u +%Y.%m.%d)
-          for i in 1 2 3 4 5 6; do
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html news.json manifest.json snap.json sw.js \
+                  icon-180.webp icon-192.webp icon-512.webp
+          if git diff --cached --quiet; then
+            echo "内容无变化，跳过提交"
+            exit 0
+          fi
+          git commit -m "data: 每日刷新 $(TZ=Asia/Shanghai date +%Y-%m-%d)"
+          # 推送前先同步远端最新（期间若有人推了代码，rebase 后再推；冲突则任务失败、明确报错）
+          git pull --rebase origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+
+      - name: 校验线上版本与关键文件
+        run: |
+          set -uo pipefail
+          EXPECT=$(TZ=Asia/Shanghai date +%Y.%m.%d)
+          BASE="https://daydong-code.github.io/ndx-dca"
+          for i in 1 2 3 4 5 6 7 8; do
             sleep 30
-            LIVE=$(curl -s "https://daydong-code.github.io/ndx-dca/index.html" | grep -o 'x-app-ver" content="[0-9.]*"' | grep -o '[0-9][0-9.]*' || true)
-            echo "第${i}次校验: 线上=$LIVE 期望=$EXPECT"
-            if [ "$LIVE" = "$EXPECT" ]; then
-              echo "线上已是最新，校验通过"
+            LIVE=$(curl -s "$BASE/index.html" | grep -o 'x-app-ver" content="[0-9.]*"' | grep -o '[0-9][0-9.]*' || true)
+            SW=$(curl -s -o /dev/null -w "%{http_code}" "$BASE/sw.js" || true)
+            NEWS=$(curl -s -o /dev/null -w "%{http_code}" "$BASE/news.json" || true)
+            MANIFEST=$(curl -s -o /dev/null -w "%{http_code}" "$BASE/manifest.json" || true)
+            echo "第${i}次校验: 线上版本=$LIVE 期望=$EXPECT sw.js=$SW news.json=$NEWS manifest.json=$MANIFEST"
+            if [ "$LIVE" = "$EXPECT" ] && [ "$SW" = "200" ] && [ "$NEWS" = "200" ] && [ "$MANIFEST" = "200" ]; then
+              echo "线上已更新且关键文件齐全，校验通过"
               exit 0
             fi
           done
-          echo "线上版本未更新，尝试重新请求 Pages 构建..."
-          for i in 1 2 3; do
-            CODE=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
-              -H "Authorization: token $GH_PAT" \
-              -H "Accept: application/vnd.github+json" \
-              "https://api.github.com/repos/${GITHUB_REPOSITORY}/pages/builds")
-            echo "重试$i: Pages build 请求返回 $CODE"
-            sleep 60
-            LIVE=$(curl -s "https://daydong-code.github.io/ndx-dca/index.html" | grep -o 'x-app-ver" content="[0-9.]*"' | grep -o '[0-9][0-9.]*' || true)
-            if [ "$LIVE" = "$EXPECT" ]; then
-              echo "补救成功，线上已更新"
-              exit 0
-            fi
-          done
-          echo "::warning::线上版本仍未更新，请手动检查 Pages 部署"
+          echo "::error::线上版本或关键文件未更新，请检查 GitHub Pages 部署状态"
           exit 1
