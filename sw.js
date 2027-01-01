@@ -10,7 +10,7 @@
  *     3. 静态资源（图标/manifest/news.json）cache-first + 后台更新。
  *     4. 保留 v38 的强制换页能力：新 SW 激活时 navigate 已打开页面，确保不卡旧版。
  */
-const CACHE = 'ndx-dca-a200f3abaa';
+const CACHE = 'ndx-dca-c217292a99';
 const HTML = '/ndx-dca/';
 const HTML_FILE = '/ndx-dca/index.html';
 const CORE = [HTML_FILE, '/ndx-dca/manifest.json', '/ndx-dca/icon-180.webp', '/ndx-dca/icon-192.webp'];
